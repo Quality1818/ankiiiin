@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedAnki FSRS — Prints, Cloze & 7 Áreas</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-2: #0f172a;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --err: #ef4444;
+      --hard: #f59e0b;
+      --good: #22c55e;
+      --easy: #6366f1;
+      --border: #1f2937;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); display: grid; grid-template-columns: 300px 1fr; min-height: 100vh; }
+    aside { background: var(--panel-2); border-right: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    main { padding: 24px; max-width: 980px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+    h1, h2, h3 { margin: 0; font-weight: 600; }
+    .deck-item { padding: 10px 12px; border-radius: 8px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px solid transparent; font-size: 13px; }
+    .deck-item.active { background: var(--panel); border-color: var(--accent); }
+    .counts { font-size: 11px; display: flex; gap: 5px; flex-shrink: 0; }
+    .pill { padding: 2px 6px; border-radius: 999px; background: #020617; }
+    .new { color: var(--accent); }
+    .lrn { color: var(--err); }
+    .rev { color: var(--good); }
+    .card-box, .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
+    .card-box { min-height: 290px; display: flex; flex-direction: column; justify-content: space-between; }
+    .face { font-size: 21px; line-height: 1.55; white-space: pre-wrap; text-align: center; margin: auto 0; }
+    .cloze-blank { color: var(--accent); font-weight: 700; padding: 0 6px; border-bottom: 2px dashed var(--accent); }
+    .cloze-reveal { color: var(--good); font-weight: 700; padding: 0 4px; background: rgba(34, 197, 94, 0.14); border-radius: 4px; }
+    hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+    .controls, .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    button, input, select, textarea { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 14px; }
+    button { cursor: pointer; font-weight: 600; }
+    button:hover { border-color: var(--accent); }
+    .rate-btn { display: flex; flex-direction: column; align-items: center; min-width: 105px; gap: 2px; }
+    .rate-btn small { font-weight: 400; color: var(--muted); font-size: 11px; }
+    .btn-err { background: #450a0a; border-color: var(--err); }
+    .btn-hard { background: #451a03; border-color: var(--hard); }
+    .btn-good { background: #052e16; border-color: var(--good); }
+    .btn-easy { background: #1e1b4b; border-color: var(--easy); }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .full { grid-column: 1 / -1; }
+    textarea { min-height: 82px; width: 100%; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .dropzone { border: 2px dashed #334155; border-radius: 12px; padding: 18px; text-align: center; background: #0b1220; cursor: pointer; }
+    .dropzone.drag { border-color: var(--accent); background: #0c1d33; }
+    .preview-img { max-height: 220px; max-width: 100%; border-radius: 8px; border: 1px solid var(--border); display: block; margin: 10px auto 0; }
+    .draft-item { background: #0b1220; border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    @media (max-width: 860px) {
+      body { grid-template-columns: 1fr; }
+      aside { border-right: 0; border-bottom: 1px solid var(--border); }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <div>
+      <h2>Áreas Médicas</h2>
+      <p class="muted">Uso pessoal • FSRS + Cloze + OCR</p>
+    </div>
+    <div id="deckList" style="display:flex;flex-direction:column;gap:6px;"></div>
+    <div class="row">
+      <button id="exportBtn" style="flex:1;">Exportar JSON</button>
+      <label style="flex:1;text-align:center;cursor:pointer;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-weight:600;font-size:14px;">
+        Importar
+        <input id="importFile" type="file" accept="application/json" style="display:none;" />
+      </label>
+    </div>
+    <button id="resetBtn">Resetar dados locais</button>
+  </aside>
+
+  <main>
+    <div class="row" style="justify-content:space-between;">
+      <div>
+        <h1 id="currentDeckTitle">Estudo</h1>
+        <div class="muted" id="statsLine"></div>
+      </div>
+      <div class="muted">Atalhos: Espaço = virar • 1–4 = avaliar</div>
+    </div>
+
+    <div class="card-box">
+      <div class="row" style="justify-content:space-between;">
+        <div class="muted" id="cardMeta">Nenhum cartão</div>
+        <span class="pill" id="cardTypeBadge" style="font-size:11px;color:var(--accent);">—</span>
+      </div>
+      <div class="face" id="cardFront">Adicione notas ou importe um print de questão abaixo.</div>
+      <div id="backArea" style="display:none;">
+        <hr />
+        <div class="face" id="cardBack" style="font-size:19px;color:#cbd5e1;"></div>
+      </div>
+      <div class="controls" style="margin-top:20px;justify-content:center;">
+        <button id="showAnswerBtn" style="min-width:200px;">Mostrar resposta</button>
+        <div id="rateButtons" class="controls" style="display:none;">
+          <button class="rate-btn btn-err" data-q="1"><span>1. Errei</span><small id="int1">—</small></button>
+          <button class="rate-btn btn-hard" data-q="2"><span>2. Difícil</span><small id="int2">—</small></button>
+          <button class="rate-btn btn-good" data-q="3"><span>3. Bom</span><small id="int3">—</small></button>
+          <button class="rate-btn btn-easy" data-q="4"><span>4. Fácil</span><small id="int4">—</small></button>
+        </div>
+      </div>
+    </div>
+
+    <section class="panel" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="row" style="justify-content:space-between;">
+        <h3>Print de Questão → Flashcards (Auto-classificação)</h3>
+        <span class="muted" id="ocrStatus">Pronto para upload ou Ctrl+V</span>
+      </div>
+      <div class="dropzone" id="dropzone">
+        Arraste um print aqui, clique para escolher, ou cole com <strong>Ctrl+V / Cmd+V</strong>
+        <input id="printInput" type="file" accept="image/*" style="display:none;" />
+        <img id="printPreview" class="preview-img" style="display:none;" alt="Preview do print" />
+      </div>
+      <div class="grid-2">
+        <div>
+          <label class="muted">Texto extraído / editável (enunciado, gabarito e explicação)</label>
+          <textarea id="ocrText" placeholder="Cole ou edite aqui o texto da questão, resposta e comentário..."></textarea>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <label class="muted">Área detectada automaticamente (você pode alterar)</label>
+          <select id="detectedAreaSelect"></select>
+          <div class="muted" id="areaReason">Aguardando texto...</div>
+          <div class="row">
+            <button type="button" id="analyzeBtn">Classificar e gerar rascunhos</button>
+            <button type="button" id="saveDraftsBtn" style="border-color:var(--good);">Salvar flashcards</button>
+          </div>
+        </div>
+      </div>
+      <div id="draftsList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </section>
+
+    <form class="panel grid-2" id="addNoteForm">
+      <h3 class="full">Adicionar Nota Manual</h3>
+      <select id="noteType">
+        <option value="basic">Básico (Frente / Verso)</option>
+        <option value="cloze">Cloze ({{c1::texto}})</option>
+      </select>
+      <select id="deckSelect"></select>
+      <textarea id="field1" class="full" placeholder="Frente (ou texto Cloze, ex.: {{c1::Ceftriaxona}} é de escolha em...)" required></textarea>
+      <textarea id="field2" class="full" placeholder="Verso / explicação (opcional no Cloze)"></textarea>
+      <button type="submit" class="full">Salvar nota</button>
+    </form>
+  </main>
+
+  <script>
+    const AREAS = [
+      "Clínica Médica",
+      "Cirurgia Geral",
+      "Ginecologia e Obstetrícia",
+      "Pediatria",
+      "Medicina da Família e Comunidade",
+      "Saúde Mental",
+      "Saúde Coletiva"
+    ];
+
+    const AREA_KEYWORDS = {
+      "Clínica Médica": ["insuficiência cardíaca", "sepse", "pneumonia", "dpoc", "asma", "diabetes", "cetoacidose", "hipertensão", "glomerulonefrite", "cirrose", "trombose", "fibrilação", "troponina", "creatinina", "lúpus", "tireoide", "anemia"],
+      "Cirurgia Geral": ["abdome agudo", "apendicite", "colecistite", "colelitíase", "hérnia", "oclusão intestinal", "pancreatite", "trauma", "atls", "laparotomia", "videolaparoscopia", "úlcera perfurada", "diverticulite", "sangramento digestivo"],
+      "Ginecologia e Obstetrícia": ["pré-natal", "gestante", "puerpério", "pré-eclâmpsia", "eclâmpsia", "hellp", "placenta prévia", "descolamento prematuro", "parto", "cesárea", "amenorreia", "sop", "endometriose", "mioma", "papanicolau", "colposcopia", "ist", "contracepção"],
+      "Pediatria": ["recém-nascido", "lactente", "neonato", "puericultura", "apgar", "icterícia neonatal", "bronquiolite", "coqueluche", "sarampo", "desidratação", "aleitamento", "vacinação infantil", "crescimento", "desenvolvimento neuropsicomotor"],
+      "Medicina da Família e Comunidade": ["aps", "esf", "ubs", "território", "vínculo", "genograma", "ecomapa", "prevenção quaternária", "método clínico centrado na pessoa", "mccp", "visita domiciliar", "cuidado longitudinal", "rastreamento"],
+      "Saúde Mental": ["depressão", "ansiedade", "esquizofrenia", "bipolar", "mania", "psicose", "delirium", "suicídio", "abstinência", "álcool", "benzodiazepínico", "antidepressivo", "lítio", "caps", "toc", "pânico"],
+      "Saúde Coletiva": ["sus", "epidemiologia", "incidência", "prevalência", "sensibilidade", "especificidade", "valor preditivo", "coorte", "caso-controle", "ensaio clínico", "vigilância", "notificação compulsória", "rr", "odds ratio", "viés"]
+    };
+
+    const DAY = 86400 * 1000;
+    const MIN = 60 * 1000;
+    const STORAGE_KEY = "med_anki_fsrs_v1";
+    const DESIRED_RETENTION = 0.9;
+
+    const FSRS = {
+      initS: { 1: 0.4, 2: 0.9, 3: 2.4, 4: 5.8 },
+      initD: { 1: 7.2, 2: 6.1, 3: 4.9, 4: 3.1 },
+      retrievability(elapsedDays, stability) {
+        if (stability <= 0) return 0;
+        return Math.pow(1 + elapsedDays / (9 * stability), -1);
+      },
+      nextDifficulty(d, rating) {
+        const delta = { 1: 0.8, 2: 0.35, 3: -0.05, 4: -0.6 }[rating];
+        return Math.min(10, Math.max(1, d + delta + 0.08 * (5.0 - d)));
+      },
+      schedule(card, rating, now) {
+        const c = { ...card };
+        const elapsedDays = c.lastReview ? Math.max(0, (now - c.lastReview) / DAY) : 0;
+        if (c.state === "new") {
+          c.stability = FSRS.initS[rating];
+          c.difficulty = FSRS.initD[rating];
+          if (rating === 1) { c.state = "learning"; c.intervalDays = 0; c.due = now + 1 * MIN; }
+          else if (rating === 2) { c.state = "learning"; c.intervalDays = 0; c.due = now + 6 * MIN; }
+          else {
+            const ivl = Math.max(1, Math.round(c.stability * (Math.pow(DESIRED_RETENTION, -1) - 1) * 9));
+            c.state = "review"; c.intervalDays = ivl; c.due = now + ivl * DAY;
+          }
+          c.reps += 1; c.lastReview = now; return c;
+        }
+        const r = FSRS.retrievability(elapsedDays, c.stability || 1);
+        c.difficulty = FSRS.nextDifficulty(c.difficulty || 5, rating);
+        if (rating === 1) {
+          c.lapses += 1; c.stability = Math.max(0.4, c.stability * 0.35);
+          c.state = "relearning"; c.intervalDays = 0; c.due = now + 10 * MIN;
+        } else {
+          const ratingFactor = { 2: 0.82, 3: 1.0, 4: 1.32 }[rating];
+          const difficultyFactor = (11 - c.difficulty) / 10;
+          const growth = 1 + Math.exp(0.35) * difficultyFactor * Math.pow(Math.max(0.2, c.stability), -0.15) * (Math.exp(0.6 * (1 - r)) - 0.1) * ratingFactor;
+          c.stability = Math.max(c.stability + 0.2, c.stability * growth);
+          const ivl = Math.max(1, Math.round(c.stability * (Math.pow(DESIRED_RETENTION, -1) - 1) * 9));
+          c.state = "review"; c.intervalDays = ivl; c.due = now + ivl * DAY;
+        }
+        c.reps += 1; c.lastReview = now; return c;
+      }
+    };
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    }
+
+    function formatInterval(card, now) {
+      const diffMs = Math.max(0, card.due - now);
+      if (diffMs < 60 * MIN) return `${Math.max(1, Math.round(diffMs / MIN))} min`;
+      const days = Math.round(diffMs / DAY);
+      return days < 30 ? `${days} d` : `${(days / 30).toFixed(1)} m`;
+    }
+
+    function extractClozeOrdinals(text) {
+      const set = new Set();
+      const re = /\{\{c(\d+)::[^}]+?\}\}/g;
+      let m;
+      while ((m = re.exec(text)) !== null) set.add(Number(m[1]));
+      return [...set].sort((a, b) => a - b);
+    }
+
+    function renderClozeText(text, targetOrd, reveal) {
+      return escapeHtml(text).replace(/\{\{c(\d+)::([^:}]+)(?:::([^}]+))?\}\}/g, (_, ordStr, answer, hint) => {
+        const ord = Number(ordStr);
+        if (ord !== targetOrd) return answer;
+        if (reveal) return `<span class="cloze-reveal">${answer}</span>`;
+        return `<span class="cloze-blank">[${hint || "..."}]</span>`;
+      });
+    }
+
+    function makeCard(noteId, deckId, ord) {
+      return {
+        id: crypto.randomUUID(), noteId, deckId, ord,
+        state: "new", stability: 0, difficulty: 5, intervalDays: 0,
+        reps: 0, lapses: 0, lastReview: null, due: Date.now()
+      };
+    }
+
+    function seed() {
+      const decks = AREAS.map((name, i) => ({ id: `area_${i}`, name }));
+      const n1 = { id: crypto.randomUUID(), type: "basic", field1: "Paciente com dispneia súbita, estertores bibasais e B3: qual o diagnóstico sindrômico mais provável?", field2: "Insuficiência cardíaca aguda / edema agudo de pulmão." };
+      return {
+        decks,
+        notes: [n1],
+        cards: [makeCard(n1.id, "area_0", 0)],
+        revlog: []
+      };
+    }
+
+    let db = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") || seed();
+    for (const [i, name] of AREAS.entries()) {
+      const id = `area_${i}`;
+      if (!db.decks.some(d => d.id === id)) db.decks.push({ id, name });
+    }
+    let activeDeckId = db.decks[0].id;
+    let currentCard = null;
+    let showingBack = false;
+    let currentDrafts = [];
+
+    const save = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+
+    function classifyArea(text) {
+      const lower = text.toLowerCase();
+      let bestArea = AREAS[0];
+      let bestScore = -1;
+      let matched = [];
+      for (const area of AREAS) {
+        const hits = (AREA_KEYWORDS[area] || []).filter(kw => lower.includes(kw));
+        if (hits.length > bestScore) {
+          bestScore = hits.length;
+          bestArea = area;
+          matched = hits;
+        }
+      }
+      const deck = db.decks.find(d => d.name === bestArea) || db.decks[0];
+      return {
+        deckId: deck.id,
+        area: bestArea,
+        score: bestScore,
+        reason: bestScore > 0 ? `Termos-chave: ${matched.slice(0, 4).join(", ")}` : "Sem termos específicos; padrão Clínica Médica."
+      };
+    }
+
+    function buildDraftsFromText(rawText, deckId) {
+      const clean = rawText.replace(/\r/g, "").trim();
+      if (!clean) return [];
+      const gabaritoMatch = clean.match(/(?:gabarito|resposta|alternativa\s*correta)\s*[:\-]?\s*([A-E])?/i);
+      const explicacaoSplit = clean.split(/(?:coment[aá]rio|explica[cç][aã]o|justificativa)\s*[:\-]/i);
+      const front = explicacaoSplit[0].trim();
+      const back = explicacaoSplit[1]
+        ? `${gabaritoMatch?.[0] ? gabaritoMatch[0] + "\n\n" : ""}${explicacaoSplit[1].trim()}`
+        : clean;
+
+      const drafts = [{ type: "basic", deckId, field1: front, field2: back }];
+      const sentences = (explicacaoSplit[1] || clean).split(/(?<=[.!?])\s+/).filter(s => s.length > 35);
+      if (sentences[0]) {
+        const words = sentences[0].split(/\s+/);
+        const targetIdx = Math.min(words.length - 1, Math.max(1, Math.floor(words.length / 2)));
+        const target = words[targetIdx].replace(/[^\wÀ-ú-]/g, "");
+        if (target.length >= 4) {
+          words[targetIdx] = `{{c1::${target}}}`;
+          drafts.push({ type: "cloze", deckId, field1: words.join(" "), field2: "Gerado automaticamente da explicação do print." });
+        }
+      }
+      return drafts;
+    }
+
+    function renderDrafts() {
+      const box = document.getElementById("draftsList");
+      box.innerHTML = "";
+      currentDrafts.forEach((d, idx) => {
+        const div = document.createElement("div");
+        div.className = "draft-item";
+        div.innerHTML = `
+          <div class="row" style="justify-content:space-between;">
+            <strong style="font-size:13px;">Rascunho ${idx + 1} (${d.type.toUpperCase()})</strong>
+            <button type="button" data-rm="${idx}" style="padding:4px 8px;font-size:12px;">Remover</button>
+          </div>
+          <textarea data-f1="${idx}">${escapeHtml(d.field1)}</textarea>
+          <textarea data-f2="${idx}">${escapeHtml(d.field2)}</textarea>
+        `;
+        box.appendChild(div);
+      });
+      box.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => {
+        currentDrafts.splice(Number(b.dataset.rm), 1);
+        renderDrafts();
+      });
+      box.querySelectorAll("[data-f1]").forEach(t => t.oninput = () => { currentDrafts[Number(t.dataset.f1)].field1 = t.value; });
+      box.querySelectorAll("[data-f2]").forEach(t => t.oninput = () => { currentDrafts[Number(t.dataset.f2)].field2 = t.value; });
+    }
+
+    function getCounts(deckId) {
+      const now = Date.now();
+      const cards = db.cards.filter(c => c.deckId === deckId);
+      return {
+        newCount: cards.filter(c => c.state === "new").length,
+        lrnCount: cards.filter(c => (c.state === "learning" || c.state === "relearning") && c.due <= now).length,
+        revCount: cards.filter(c => c.state === "review" && c.due <= now).length,
+        total: cards.length
+      };
+    }
+
+    function pickNextCard() {
+      const now = Date.now();
+      const pool = db.cards.filter(c => c.deckId === activeDeckId && c.due <= now);
+      pool.sort((a, b) => {
+        const prio = s => (s === "learning" || s === "relearning" ? 0 : s === "new" ? 1 : 2);
+        return prio(a.state) - prio(b.state) || a.due - b.due;
+      });
+      return pool[0] || null;
+    }
+
+    function reviewCard(rating) {
+      if (!currentCard) return;
+      const now = Date.now();
+      const idx = db.cards.findIndex(c => c.id === currentCard.id);
+      if (idx === -1) return;
+      const prev = db.cards[idx];
+      const next = FSRS.schedule(prev, rating, now);
+      db.cards[idx] = next;
+      db.revlog.push({ cardId: prev.id, ts: now, rating, prevS: prev.stability, newS: next.stability, newInterval: next.intervalDays });
+      save();
+      showingBack = false;
+      render();
+    }
+
+    function render() {
+      const deckList = document.getElementById("deckList");
+      const deckSelect = document.getElementById("deckSelect");
+      const areaSelect = document.getElementById("detectedAreaSelect");
+      const prevArea = areaSelect.value || activeDeckId;
+      deckList.innerHTML = "";
+      deckSelect.innerHTML = "";
+      areaSelect.innerHTML = "";
+
+      for (const d of db.decks) {
+        const counts = getCounts(d.id);
+        const div = document.createElement("div");
+        div.className = "deck-item" + (d.id === activeDeckId ? " active" : "");
+        div.innerHTML = `<span>${escapeHtml(d.name)}</span><span class="counts"><span class="pill new">${counts.newCount}</span><span class="pill lrn">${counts.lrnCount}</span><span class="pill rev">${counts.revCount}</span></span>`;
+        div.onclick = () => { activeDeckId = d.id; showingBack = false; render(); };
+        deckList.appendChild(div);
+
+        for (const sel of [deckSelect, areaSelect]) {
+          const opt = document.createElement("option");
+          opt.value = d.id; opt.textContent = d.name;
+          sel.appendChild(opt);
+        }
+      }
+      deckSelect.value = activeDeckId;
+      areaSelect.value = prevArea;
+
+      const activeDeck = db.decks.find(d => d.id === activeDeckId) || db.decks[0];
+      const counts = getCounts(activeDeck.id);
+      document.getElementById("currentDeckTitle").textContent = activeDeck.name;
+      document.getElementById("statsLine").textContent = `Cartões na área: ${counts.total} • Revisões: ${db.revlog.length}`;
+
+      currentCard = pickNextCard();
+      const showBtn = document.getElementById("showAnswerBtn");
+      const rateBtns = document.getElementById("rateButtons");
+      const backArea = document.getElementById("backArea");
+      const frontEl = document.getElementById("cardFront");
+      const backEl = document.getElementById("cardBack");
+      const badge = document.getElementById("cardTypeBadge");
+
+      if (!currentCard) {
+        document.getElementById("cardMeta").textContent = "Fila vazia por agora";
+        badge.textContent = "OK";
+        frontEl.textContent = "Nenhum cartão vencido nesta área.";
+        backArea.style.display = "none";
+        showBtn.style.display = "none";
+        rateBtns.style.display = "none";
+        return;
+      }
+
+      const note = db.notes.find(n => n.id === currentCard.noteId);
+      const now = Date.now();
+      const elapsedDays = currentCard.lastReview ? (now - currentCard.lastReview) / DAY : 0;
+      const rPct = currentCard.state === "new" ? "—" : `${Math.round(FSRS.retrievability(elapsedDays, currentCard.stability) * 100)}%`;
+
+      document.getElementById("cardMeta").textContent = `Estado: ${currentCard.state} • S: ${currentCard.stability.toFixed(1)}d • D: ${currentCard.difficulty.toFixed(1)} • R: ${rPct}`;
+      badge.textContent = note.type === "cloze" ? `Cloze c${currentCard.ord}` : "Questão/Básico";
+
+      if (note.type === "cloze") {
+        frontEl.innerHTML = renderClozeText(note.field1, currentCard.ord, showingBack);
+        backEl.textContent = note.field2 || "";
+      } else {
+        frontEl.textContent = note.field1;
+        backEl.textContent = note.field2;
+      }
+
+      [1, 2, 3, 4].forEach(q => {
+        const preview = FSRS.schedule(currentCard, q, now);
+        document.getElementById(`int${q}`).textContent = formatInterval(preview, now);
+      });
+
+      backArea.style.display = showingBack && (note.type === "basic" || note.field2) ? "block" : "none";
+      showBtn.style.display = showingBack ? "none" : "inline-block";
+      rateBtns.style.display = showingBack ? "flex" : "none";
+    }
+
+    async function handleImageFile(file) {
+      if (!file || !file.type.startsWith("image/")) return;
+      const img = document.getElementById("printPreview");
+      img.src = URL.createObjectURL(file);
+      img.style.display = "block";
+      const status = document.getElementById("ocrStatus");
+      status.textContent = "Lendo texto do print (OCR)...";
+      try {
+        const res = await Tesseract.recognize(file, "por");
+        const text = (res.data.text || "").trim();
+        document.getElementById("ocrText").value = text;
+        status.textContent = "OCR concluído";
+        runAnalysis();
+      } catch {
+        status.textContent = "Falha no OCR — cole o texto manualmente";
+      }
+    }
+
+    function runAnalysis() {
+      const text = document.getElementById("ocrText").value.trim();
+      const cls = classifyArea(text);
+      document.getElementById("detectedAreaSelect").value = cls.deckId;
+      document.getElementById("areaReason").textContent = `${cls.area} — ${cls.reason}`;
+      currentDrafts = buildDraftsFromText(text, cls.deckId);
+      renderDrafts();
+    }
+
+    const dropzone = document.getElementById("dropzone");
+    const printInput = document.getElementById("printInput");
+    dropzone.onclick = () => printInput.click();
+    dropzone.ondragover = e => { e.preventDefault(); dropzone.classList.add("drag"); };
+    dropzone.ondragleave = () => dropzone.classList.remove("drag");
+    dropzone.ondrop = e => { e.preventDefault(); dropzone.classList.remove("drag"); handleImageFile(e.dataTransfer.files[0]); };
+    printInput.onchange = () => handleImageFile(printInput.files[0]);
+    window.addEventListener("paste", e => {
+      const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith("image/"));
+      if (item) handleImageFile(item.getAsFile());
+    });
+
+    document.getElementById("analyzeBtn").onclick = runAnalysis;
+    document.getElementById("saveDraftsBtn").onclick = () => {
+      const chosenDeckId = document.getElementById("detectedAreaSelect").value;
+      if (!currentDrafts.length) runAnalysis();
+      if (!currentDrafts.length) return;
+      for (const d of currentDrafts) {
+        const note = { id: crypto.randomUUID(), type: d.type, field1: d.field1.trim(), field2: d.field2.trim() };
+        if (!note.field1) continue;
+        db.notes.push(note);
+        if (d.type === "cloze") {
+          const ords = extractClozeOrdinals(note.field1);
+          (ords.length ? ords : [1]).forEach(ord => db.cards.push(makeCard(note.id, chosenDeckId, ord)));
+        } else {
+          db.cards.push(makeCard(note.id, chosenDeckId, 0));
+        }
+      }
+      activeDeckId = chosenDeckId;
+      currentDrafts = [];
+      renderDrafts();
+      save();
+      render();
+    };
+
+    document.getElementById("showAnswerBtn").onclick = () => { showingBack = true; render(); };
+    document.querySelectorAll("[data-q]").forEach(btn => btn.onclick = () => reviewCard(Number(btn.dataset.q)));
+
+    document.getElementById("addNoteForm").onsubmit = e => {
+      e.preventDefault();
+      const type = document.getElementById("noteType").value;
+      const deckId = document.getElementById("deckSelect").value;
+      const f1 = document.getElementById("field1").value.trim();
+      const f2 = document.getElementById("field2").value.trim();
+      if (!f1) return;
+      const note = { id: crypto.randomUUID(), type, field1: f1, field2: f2 };
+      db.notes.push(note);
+      if (type === "cloze") {
+        const ords = extractClozeOrdinals(f1);
+        if (!ords.length) { alert("Use {{c1::resposta}} para Cloze."); return; }
+        ords.forEach(ord => db.cards.push(makeCard(note.id, deckId, ord)));
+      } else {
+        db.cards.push(makeCard(note.id, deckId, 0));
+      }
+      document.getElementById("field1").value = "";
+      document.getElementById("field2").value = "";
+      save(); render();
+    };
+
+    document.getElementById("exportBtn").onclick = () => {
+      const blob = new Blob([JSON.stringify(db, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "med-anki-backup.json";
+      a.click();
+    };
+
+    document.getElementById("importFile").onchange = async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (parsed.decks && parsed.notes && parsed.cards) {
+          db = parsed;
+          activeDeckId = db.decks[0]?.id || "area_0";
+          save(); render();
+        }
+      } catch { alert("JSON inválido."); }
+    };
+
+    document.getElementById("resetBtn").onclick = () => {
+      if (!confirm("Apagar todos os dados locais?")) return;
+      db = seed(); activeDeckId = db.decks[0].id; showingBack = false; save(); render();
+    };
+
+    window.addEventListener("keydown", e => {
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+      if (e.code === "Space" && currentCard && !showingBack) { e.preventDefault(); showingBack = true; render(); }
+      if (showingBack && ["1", "2", "3", "4"].includes(e.key)) reviewCard(Number(e.key));
+    });
+
+    render();
+  </script>
+</body>
+</html>
